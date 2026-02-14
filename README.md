@@ -51,7 +51,6 @@ cargo run --release
 
 ```
 listening-port=3478
-lt-cred-mech
 realm=rtsp2webrtc
 user=myuser:mypassword
 fingerprint
