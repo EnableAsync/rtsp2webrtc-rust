@@ -1,25 +1,27 @@
 # rtsp2webrtc
 
-RTSP to WebRTC bridge. 将 IP 摄像头 RTSP 流转为 WebRTC，在浏览器中实时播放。
+RTSP to WebRTC bridge — stream IP camera feeds to browsers in real time.
 
-## 架构
+[中文文档](README_CN.md)
+
+## Architecture
 
 ```
 IP Camera (RTSP/RTP)
   → retina (TCP interleaved)
-  → AVCC → Annex B 转换 (含 SPS/PPS 注入)
+  → AVCC → Annex B conversion (with SPS/PPS injection)
   → WebRTC TrackLocalStaticSample
   → Browser <video>
 ```
 
-## 依赖
+## Requirements
 
 - Rust 1.70+
-- TURN server (如 [coturn](https://github.com/coturn/coturn))，NAT 穿透场景需要
+- [coturn](https://github.com/coturn/coturn) or other TURN server (required for NAT traversal)
 
-## 配置
+## Configuration
 
-编辑 `config.toml`：
+Edit `config.toml`:
 
 ```toml
 [server]
@@ -28,7 +30,7 @@ listen = "0.0.0.0:8080"
 [[server.ice_servers]]
 urls = ["stun:stun.l.google.com:19302"]
 
-# NAT 穿透需要 TURN
+# TURN server for NAT traversal
 [[server.ice_servers]]
 urls = ["turn:YOUR_SERVER:3478?transport=udp"]
 username = "user"
@@ -39,15 +41,15 @@ id = "cam1"
 url = "rtsp://admin:password@192.168.1.100:554/stream1"
 ```
 
-## 运行
+## Usage
 
 ```bash
 cargo run --release
 ```
 
-浏览器访问 `http://localhost:8080`，选择摄像头，点击 Connect。
+Open `http://localhost:8080`, select a camera, click Connect.
 
-## coturn 配置参考
+## coturn Reference
 
 ```
 listening-port=3478
@@ -57,45 +59,45 @@ fingerprint
 external-ip=PUBLIC_IP/PRIVATE_IP
 ```
 
-注意：**不要**同时开启 `no-auth`，否则 webrtc-rs TURN 客户端无法正常工作。
+**Do not** enable `no-auth` — the webrtc-rs TURN client requires challenge-based auth.
 
 ## API
 
-| 方法 | 路径 | 说明 |
-|------|------|------|
-| GET | `/` | 播放页面 |
-| GET | `/api/cameras` | 摄像头列表 + ICE 配置 |
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/` | Player page |
+| GET | `/api/cameras` | Camera list + ICE config |
 | POST | `/api/offer/{camera_id}` | SDP offer → answer |
 
-## 性能
+## Benchmark
 
-`cargo bench` 运行结果：
+Run with `cargo bench`.
 
-### AVCC → Annex B 转换
+### AVCC → Annex B Conversion
 
-| 帧大小 | 耗时 | 吞吐 |
-|--------|------|------|
+| Frame Size | Time | Throughput |
+|------------|------|------------|
 | 1 KB | 41 ns | 22.7 GiB/s |
 | 10 KB | 221 ns | 42.1 GiB/s |
 | 100 KB (1080p) | 4.7 µs | 19.5 GiB/s |
 | 500 KB (4K) | 35 µs | 13.2 GiB/s |
 
-### 帧处理管道
+### Frame Pipeline
 
-| 场景 | 耗时 |
-|------|------|
-| 1080p IDR 帧 (convert + write_sample) | 8.9 µs |
-| 30fps 混合帧 (1 IDR + 29 P) | 36.8 µs |
-| PeerConnection 创建 (含 ICE gathering) | ~3.2 s |
+| Scenario | Time |
+|----------|------|
+| 1080p IDR frame (convert + write_sample) | 8.9 µs |
+| 30fps mixed frames (1 IDR + 29 P) | 36.8 µs |
+| PeerConnection creation (with ICE gathering) | ~3.2 s |
 
-转换层吞吐远超实时需求，30fps 管道总耗时 36.8 µs，远低于 33ms 帧间隔。
+Conversion throughput far exceeds real-time requirements. The 30fps pipeline takes 36.8 µs total, well under the 33ms frame interval.
 
-### 优化方向
+### Optimization Opportunities
 
-| 方向 | 难度 | 收益 |
-|------|------|------|
-| Trickle ICE | 中 | 首帧延迟 3s → <100ms |
-| 过滤 Docker 网桥等无用 candidate | 低 | ICE gathering 时间减半 |
-| Buffer pool 复用，避免每帧堆分配 | 低 | P99 延迟更稳定 |
-| 零拷贝 Bytes chain，省掉 SPS/PPS 合并拷贝 | 中 | 大帧少一次 memcpy |
-| 无锁 ring buffer 替换 mpsc channel | 高 | 帧管道延迟降低（当前已足够快） |
+| Direction | Effort | Impact |
+|-----------|--------|--------|
+| Trickle ICE | Medium | First-frame latency 3s → <100ms |
+| Filter Docker bridge candidates | Low | ICE gathering time halved |
+| Buffer pool reuse | Low | More stable P99 latency |
+| Zero-copy Bytes chain | Medium | Skip memcpy for large frames |
+| Lock-free ring buffer | High | Lower pipeline latency (already sufficient) |
