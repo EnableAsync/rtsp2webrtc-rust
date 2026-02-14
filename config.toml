@@ -1,0 +1,15 @@
+[server]
+listen = "0.0.0.0:8080"
+
+[[server.ice_servers]]
+urls = ["stun:stun.l.google.com:19302"]
+
+# TURN server for NAT traversal (frp etc.)
+#[[server.ice_servers]]
+#urls = ["turn:IP:3478?transport=udp", "turn:IP:3478?transport=tcp"]
+#username = "user"
+#credential = "pwd"
+
+[[cameras]]
+id = "cam1"
+url = "rtsp://localhost:8554/mystream"

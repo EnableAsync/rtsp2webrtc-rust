@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RTSP2WebRTC</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: system-ui, sans-serif; background: #1a1a1a; color: #eee; padding: 20px; }
+  h1 { margin-bottom: 20px; }
+  .controls { margin-bottom: 20px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  select, button { padding: 8px 16px; border-radius: 4px; border: 1px solid #555; background: #333; color: #eee; font-size: 14px; cursor: pointer; }
+  button:hover { background: #444; }
+  button:disabled { opacity: 0.5; cursor: default; }
+  #status { margin-left: 10px; font-size: 14px; color: #aaa; }
+  video { width: 100%; max-width: 960px; background: #000; border-radius: 4px; }
+  #iceLog { margin-top: 20px; font-family: monospace; font-size: 12px; background: #111; padding: 10px; border-radius: 4px; max-height: 200px; overflow-y: auto; white-space: pre-wrap; display: none; }
+</style>
+</head>
+<body>
+<h1>RTSP2WebRTC</h1>
+<div class="controls">
+  <select id="camera"><option value="">Loading...</option></select>
+  <button id="connectBtn" onclick="connect()" disabled>Connect</button>
+  <button id="disconnectBtn" onclick="disconnect()" disabled>Disconnect</button>
+  <button onclick="testTurn()">Test TURN</button>
+  <span id="status"></span>
+</div>
+<video id="video" autoplay muted playsinline></video>
+<pre id="iceLog"></pre>
+
+<script>
+let pc = null;
+let iceServers = [{ urls: 'stun:stun.l.google.com:19302' }];
+
+function log(msg) {
+  const el = document.getElementById('iceLog');
+  el.style.display = 'block';
+  el.textContent += msg + '\n';
+  el.scrollTop = el.scrollHeight;
+}
+
+async function testTurn() {
+  document.getElementById('iceLog').textContent = '';
+  log('Testing ICE servers: ' + JSON.stringify(iceServers, null, 2));
+
+  const testPc = new RTCPeerConnection({ iceServers });
+  testPc.createDataChannel('test');
+
+  let hasRelay = false;
+  testPc.onicecandidate = (e) => {
+    if (e.candidate) {
+      const c = e.candidate.candidate;
+      if (c.includes('relay')) {
+        hasRelay = true;
+        log('[RELAY] ' + c);
+      } else if (c.includes('srflx')) {
+        log('[SRFLX] ' + c);
+      } else {
+        log('[HOST]  ' + c);
+      }
+    } else {
+      log(hasRelay ? '--- TURN OK: relay candidates found ---' : '--- TURN FAILED: no relay candidates ---');
+      testPc.close();
+    }
+  };
+
+  const offer = await testPc.createOffer();
+  await testPc.setLocalDescription(offer);
+}
+
+async function loadCameras() {
+  const res = await fetch('/api/cameras');
+  const data = await res.json();
+  const sel = document.getElementById('camera');
+  sel.innerHTML = '';
+  data.cameras.forEach(id => {
+    const opt = document.createElement('option');
+    opt.value = id; opt.textContent = id;
+    sel.appendChild(opt);
+  });
+  if (data.ice_servers && data.ice_servers.length > 0) {
+    iceServers = data.ice_servers.map(s => {
+      const server = { urls: s.urls };
+      if (s.username) server.username = s.username;
+      if (s.credential) server.credential = s.credential;
+      return server;
+    });
+  }
+  document.getElementById('connectBtn').disabled = data.cameras.length === 0;
+}
+
+function setStatus(msg) {
+  document.getElementById('status').textContent = msg;
+}
+
+async function connect() {
+  const camId = document.getElementById('camera').value;
+  if (!camId) return;
+
+  disconnect();
+  setStatus('Connecting...');
+
+  pc = new RTCPeerConnection({ iceServers });
+
+  pc.addTransceiver('video', { direction: 'recvonly' });
+
+  pc.ontrack = (e) => {
+    document.getElementById('video').srcObject = e.streams[0];
+    setStatus('Playing');
+  };
+
+  pc.oniceconnectionstatechange = () => {
+    const state = pc.iceConnectionState;
+    setStatus('ICE: ' + state);
+    if (state === 'disconnected' || state === 'failed' || state === 'closed') {
+      document.getElementById('disconnectBtn').disabled = true;
+      document.getElementById('connectBtn').disabled = false;
+    }
+  };
+
+  const offer = await pc.createOffer();
+  await pc.setLocalDescription(offer);
+
+  await new Promise(resolve => {
+    if (pc.iceGatheringState === 'complete') return resolve();
+    pc.onicegatheringstatechange = () => {
+      if (pc.iceGatheringState === 'complete') resolve();
+    };
+  });
+
+  const res = await fetch(`/api/offer/${camId}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      sdp: pc.localDescription.sdp,
+      type: pc.localDescription.type
+    })
+  });
+
+  if (!res.ok) {
+    setStatus('Error: ' + await res.text());
+    return;
+  }
+
+  const answer = await res.json();
+  await pc.setRemoteDescription(new RTCSessionDescription(answer));
+
+  document.getElementById('connectBtn').disabled = true;
+  document.getElementById('disconnectBtn').disabled = false;
+}
+
+function disconnect() {
+  if (pc) {
+    pc.close();
+    pc = null;
+  }
+  document.getElementById('video').srcObject = null;
+  document.getElementById('connectBtn').disabled = false;
+  document.getElementById('disconnectBtn').disabled = true;
+  setStatus('');
+}
+
+loadCameras();
+</script>
+</body>
+</html>
